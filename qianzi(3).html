@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>田字格名字签字板</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+  <script src="https://cdn.staticfile.org/jquery/1.10.2/jquery.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            primary: '#165DFF',
+            secondary: '#6B7280',
+            danger: '#F87171',
+            success: '#34D399',
+          },
+        },
+      }
+    }
+  </script>
+
+  <style type="text/tailwindcss">
+    @layer utilities {
+      .content-auto {
+        content-visibility: auto;
+      }
+      .signature-shadow {
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+      }
+      .btn-hover {
+        @apply transition-all duration-300 hover:shadow-lg transform hover:-translate-y-0.5;
+      }
+      /* 横屏提示样式 */
+      .orientation-lock {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vh;
+        height: 100vw;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        background-color: white;
+        z-index: 9999;
+        transform: rotate(90deg) translateX(-100vh);
+        transform-origin: top left;
+        text-align: center;
+        padding: 2rem;
+      }
+      .orientation-lock-icon {
+        font-size: 5rem;
+        margin-bottom: 1rem;
+        animation: rotate 2s linear infinite;
+      }
+      @keyframes rotate {
+        0% { transform: rotate(0deg); }
+        50% { transform: rotate(90deg); }
+        100% { transform: rotate(0deg); }
+      }
+    }
+  </style>
+</head>
+
+<body class="bg-gray-50 min-h-screen">
+  <!-- 横屏提示层 -->
+  <div id="orientationLock" class="hidden orientation-lock">
+    <i class="fa fa-mobile orientation-lock-icon text-primary"></i>
+    <h2 class="text-2xl font-bold mb-2">请横屏使用</h2>
+    <p class="text-gray-600">为获得更好的签名体验，请将设备旋转至横屏模式</p>
+  </div>
+
+  <div class="container mx-auto px-4 py-8 max-w-5xl">
+    <header class="mb-8 text-center">
+      <h1 class="text-[clamp(1.5rem,3vw,2rem)] font-bold text-gray-800 mb-2">田字格名字签字板</h1>
+      <p class="text-gray-600">请在田字格内按照名字底图进行签字</p>
+    </header>
+
+    <div class="bg-white rounded-xl p-6 signature-shadow mb-6">
+      <!-- 签字区域 -->
+      <div class="relative">
+        <canvas id="signatureCanvas"
+          class="w-full border-2 border-gray-300 rounded-lg bg-white cursor-crosshair"></canvas>
+        <div id="emptyNotice"
+          class="absolute inset-0 flex items-center justify-center text-gray-400 pointer-events-none">
+          请先输入姓名并点击"设置名字"
+        </div>
+      </div>
+
+      <!-- 操作按钮 -->
+      <div class="flex flex-wrap gap-3 mt-6 justify-between">
+        <button id="clearBtn"
+          class="flex items-center gap-1 px-6 py-2.5 bg-danger text-white rounded-lg btn-hover disabled:opacity-50 disabled:cursor-not-allowed"
+          disabled>清除签名
+        </button>
+
+        <div class="flex gap-3">
+          <button id="saveBtn"
+            class="flex items-center gap-1 px-6 py-2.5 bg-primary text-white rounded-lg btn-hover disabled:opacity-50 disabled:cursor-not-allowed"
+            disabled>提交签名
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    // 获取DOM元素
+    const canvas = document.getElementById('signatureCanvas');
+    const ctx = canvas.getContext('2d');
+    const orientationLock = document.getElementById('orientationLock');
+
+    const clearBtn = document.getElementById('clearBtn');
+    const saveBtn = document.getElementById('saveBtn');
+    const emptyNotice = document.getElementById('emptyNotice');
+
+    // 全局变量
+    let currentName = '';
+    let isDrawing = false;
+    let lastX = 0;
+    let lastY = 0;
+    let gridSize = 0; // 田字格大小
+    let charCount = 0; // 字符数量
+    let isDraw = false;
+
+    // 检测屏幕方向并显示提示
+    function checkOrientation() {
+      if (window.innerWidth < window.innerHeight) {
+        // 竖屏状态，显示提示
+        orientationLock.classList.remove('hidden');
+        document.body.style.overflow = 'hidden';
+      } else {
+        // 横屏状态，隐藏提示
+        orientationLock.classList.add('hidden');
+        document.body.style.overflow = 'auto';
+        // 重绘画布以适应新尺寸
+        if (currentName) {
+          drawCanvas();
+        }
+      }
+    }
+
+    // 初始化画布
+    function initCanvas() {
+      // 设置画布尺寸
+      const setCanvasDimensions = () => {
+        const container = canvas.parentElement;
+        const { width } = container.getBoundingClientRect();
+
+        // 保存当前内容
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+        // 设置新尺寸 - 宽度适应容器，高度根据宽度计算
+        canvas.width = width;
+        canvas.height = width * 0.4; // 高度为宽度的40%
+
+        // 恢复内容
+        if (currentName) {
+          ctx.putImageData(imageData, 0, 0);
+        }
+      };
+
+      setCanvasDimensions();
+      window.addEventListener('resize', () => {
+        checkOrientation(); // 检测方向变化
+        const tempName = currentName;
+        currentName = ''; // 临时清空名字，触发重绘
+        setCanvasDimensions();
+        if (tempName) {
+          currentName = tempName;
+          drawCanvas(); // 重绘整个画布
+        }
+      });
+
+      // 初始化画笔样式
+      updatePenStyle();
+    }
+
+    // 更新画笔样式
+    function updatePenStyle() {
+      ctx.strokeStyle = "#000000";
+      ctx.lineWidth = 8;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+    }
+
+    // 绘制整个画布（田字格、名字底图和已有签名）
+    function drawCanvas() {
+      if (!currentName) return;
+      initCanvas();
+
+      // 清空画布
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // 计算田字格大小和字符数量
+      charCount = currentName.length;
+      gridSize = canvas.width / charCount;
+
+      // 绘制田字格
+      drawGrid();
+
+      // 绘制名字底图
+      drawName();
+
+      // 启用按钮
+      clearBtn.disabled = false;
+      saveBtn.disabled = false;
+      emptyNotice.classList.add('hidden');
+    }
+
+    // 绘制田字格
+    function drawGrid() {
+      ctx.save();
+      ctx.strokeStyle = '#dddddd';
+      ctx.lineWidth = 1;
+
+      // 绘制竖线
+      for (let i = 0; i <= charCount; i++) {
+        const x = i * gridSize;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvas.height);
+        ctx.stroke();
+      }
+
+      // 绘制横线
+      ctx.beginPath();
+      ctx.moveTo(0, canvas.height / 2);
+      ctx.lineTo(canvas.width, canvas.height / 2);
+      ctx.stroke();
+
+      // 绘制每个格子的十字线
+      for (let i = 0; i < charCount; i++) {
+        const x = i * gridSize + gridSize / 2;
+        // 竖中线
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvas.height);
+        ctx.setLineDash([5, 5]); // 虚线
+        ctx.stroke();
+        ctx.setLineDash([]); // 恢复实线
+      }
+
+      ctx.restore();
+    }
+
+    // 绘制名字底图
+    function drawName() {
+      ctx.save();
+      ctx.fillStyle = '#f0f0f0';
+      ctx.font = `${gridSize * 0.7}px "SimSun", "STSong", serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      // 逐个绘制字符
+      for (let i = 0; i < currentName.length; i++) {
+        const x = i * gridSize + gridSize / 2;
+        const y = canvas.height / 2;
+        ctx.fillText(currentName[i], x, y);
+      }
+
+      ctx.restore();
+    }
+
+    // 开始绘制
+    function startDrawing(e) {
+      if (!currentName) return;
+
+      isDrawing = true;
+
+      // 获取坐标（兼容鼠标和触摸事件）
+      const { offsetX, offsetY } = getCoordinates(e);
+      [lastX, lastY] = [offsetX, offsetY];
+    }
+
+    // 绘制中
+    function draw(e) {
+      if (!isDrawing || !currentName) return;
+      e.preventDefault();
+
+      const { offsetX, offsetY } = getCoordinates(e);
+
+      // 绘制线条
+      ctx.beginPath();
+      ctx.moveTo(lastX, lastY);
+      ctx.lineTo(offsetX, offsetY);
+      ctx.stroke();
+
+      // 更新上一个坐标
+      [lastX, lastY] = [offsetX, offsetY];
+    }
+
+    // 结束绘制
+    function stopDrawing() {
+      if (isDrawing) {
+        isDraw = true; // 标记已绘制
+      }
+      isDrawing = false;
+    }
+
+    // 获取坐标（兼容鼠标和触摸事件）
+    function getCoordinates(e) {
+      if (e.type.includes('mouse')) {
+        return {
+          offsetX: e.offsetX,
+          offsetY: e.offsetY
+        };
+      } else {
+        // 触摸事件需要计算相对canvas的位置
+        const rect = canvas.getBoundingClientRect();
+        return {
+          offsetX: e.touches[0].clientX - rect.left,
+          offsetY: e.touches[0].clientY - rect.top
+        };
+      }
+    }
+
+    // 设置名字
+    function setName() {
+      const params = new URLSearchParams(window.location.search);
+      //  获取域名参数-名字
+      // currentName = params.get('renyuanname');
+      currentName = "邓麒翔";
+      drawCanvas();
+    }
+
+    // 清除签名
+    function clearSignature() {
+      if (currentName) {
+        isDraw = false; // 重置绘制状态
+        drawCanvas(); // 重绘画布，清除签名但保留田字格和名字
+      }
+    }
+
+    // 提交签名
+    async function saveSignature() {
+      const params = new URLSearchParams(window.location.search);
+      //  获取域名参数-名字
+      shenheid = params.get('shenheid');
+      if (!isDraw) {
+        alert('请先签名');
+        return;
+      }
+      // 1. 保存当前画布完整状态（包含所有内容）
+      const fullCanvasData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+      // 2. 重绘基础内容（田字格）但不绘制底图文字
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawGrid(); // 只画田字格，不调用drawName()
+
+      // 3. 提取用户手写签名（从原始数据中复制签名部分）
+      // 注意：这里假设签名是深色，底图是浅色#f0f0f0
+      const signatureData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < fullCanvasData.data.length; i += 4) {
+        // 检查原始像素是否不是底图颜色（#f0f0f0的RGB值为240,240,240）
+        const r = fullCanvasData.data[i];
+        const g = fullCanvasData.data[i + 1];
+        const b = fullCanvasData.data[i + 2];
+        if (!(r === 240 && g === 240 && b === 240)) {
+          // 复制非底图颜色的像素（签名和网格线）
+          signatureData.data[i] = r;
+          signatureData.data[i + 1] = g;
+          signatureData.data[i + 2] = b;
+          signatureData.data[i + 3] = fullCanvasData.data[i + 3];
+        }
+      }
+      ctx.putImageData(signatureData, 0, 0);
+      // 4. 生成去除底图文字的图片
+      const dataURL = canvas.toDataURL('image/png');
+
+      // 5. 恢复原始画布状态（显示所有内容）
+      ctx.putImageData(fullCanvasData, 0, 0);
+      await $.ajax({
+        'method': 'POST',
+        'url': 'https://aip.baidubce.com/rest/2.0/ocr/v1/handwriting?access_token=' + access_token,
+        'headers': {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Accept': 'application/json'
+        },
+        data: {
+          'image': dataURL,
+          'detect_direction': 'false',
+          'probability': 'false',
+          'detect_alteration': 'false'
+        },
+        success: function (response) {
+          if (response.words_result[0].words !== currentName) {
+            alert('签名不匹配,请重新签名');
+            //刷新当前页面
+            location.reload();
+          } else {
+            // 发送到后端保存
+            $.ajax({
+              url: "https://pm2018.qsjl.net/api/qingkuan/qianzisave",
+              // url: "https://demo.fzpm.net/api/qingkuan/qianzisave",
+              // url: "http://localhost.fzpm.net/api/qingkuan/qianzisave",
+              type: "post",
+              data: {
+                shenheid,
+                dataURL
+              },
+              dataType: "json",
+              success: function (data) {
+                if (data.status == 1) {
+                  alert(data.msg + ' 请手动关闭页面')
+                  //关闭本页面
+                  window.close();
+                } else if (data.status == 2) {
+                  alert(data.msg + ' ，请重新签名')
+                  //刷新当前页面
+                  location.reload();
+                }
+              }
+            })
+          }
+        }
+      })
+    }
+
+    // 事件监听
+    function setupEventListeners() {
+      // 鼠标事件
+      canvas.addEventListener('mousedown', startDrawing);
+      canvas.addEventListener('mousemove', draw);
+      canvas.addEventListener('mouseup', stopDrawing);
+      canvas.addEventListener('mouseout', stopDrawing);
+
+      // 触摸事件
+      canvas.addEventListener('touchstart', startDrawing);
+      canvas.addEventListener('touchmove', draw);
+      canvas.addEventListener('touchend', stopDrawing);
+
+      // 按钮事件
+      clearBtn.addEventListener('click', clearSignature);
+      saveBtn.addEventListener('click', saveSignature);
+
+      // 方向变化事件
+      window.addEventListener('orientationchange', checkOrientation);
+    }
+
+    let access_token
+    // 初始化
+    window.addEventListener('DOMContentLoaded', () => {
+      // 检查方向
+      checkOrientation();
+      
+      $.ajax({
+        // url: "https://pm2018.qsjl.net/api/qingkuan/baidutoken",
+        url: "https://demo.fzpm.net/api/qingkuan/baidutoken",
+        type: "get",
+        dataType: "json",
+        success: function (data) {
+          if (data.status == 1) {
+            access_token = data.access_token;
+          }
+        }
+      })
+      
+      setupEventListeners();
+      setName(); // 页面加载时添加名字并开始初始化
+    });
+  </script>
+</body>
+
+</html>
